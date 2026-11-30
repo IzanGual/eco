@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Close } from '@carbon/icons-react';
-import { addDays, daysBetween, dayLabel, debtSummary, fmt, fromISO, getPeriod, todayISO, totals, walletBalances } from '../lib';
+import { addDays, daysBetween, dayLabel, debtSummary, fmt, fromISO, getPeriod, todayISO, splitTotals, totals, walletBalances } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { BigAmount, Logo, Press, Tile } from '../components/ui';
@@ -49,11 +49,11 @@ export function Summary({ kind, offset }: { kind: 'week' | 'month'; offset: numb
     const biggest = expenses.reduce<(typeof expenses)[number] | undefined>((a, b) => (!a || b.amount > a.amount ? b : a), undefined);
     const debts = debtSummary(txs, end);
     const bal = walletBalances(wallets, txs, end);
-    const money = wallets.reduce((a, w) => a + (bal.get(w.id!) ?? 0), 0);
+    const { total: money, saved } = splitTotals(wallets, bal);
     // Una semana sola casi nunca tiene nómina: el balance semanal se mide sobre el mes en curso hasta esa semana
     const month = getPeriod('month', 0, settings.monthStartDay, end);
     const balance = kind === 'week' ? totals(txs.filter((t) => t.date >= month.start && t.date <= end)) : tt;
-    return { debts, money, balance, p, tt, tp, days, maxDay, zeroDays, elapsed, cats, biggest, count: inP.length, partial: end < p.end };
+    return { debts, money, saved, balance, p, tt, tp, days, maxDay, zeroDays, elapsed, cats, biggest, count: inP.length, partial: end < p.end };
   }, [txs, catMap, kind, offset, settings.monthStartDay, today, wallets]);
 
   const { p, tt, tp, days, maxDay, zeroDays, elapsed, cats, biggest } = data;
@@ -192,7 +192,7 @@ export function Summary({ kind, offset }: { kind: 'week' | 'month'; offset: numb
         {(data.debts.owedToMe > 0 || data.debts.iOwe > 0) && (
           <Reveal delay={1}>
             <div className="mt-6 rounded-[20px] bg-paper/10 p-4 text-[15px] leading-relaxed">
-              Tienes <span className="money font-semibold">{fmt(data.money)}</span> en tus carteras.
+              Tienes <span className="money font-semibold">{fmt(data.money)}</span> en tus carteras{data.saved ? <> y <span className="money font-semibold text-pos">{fmt(data.saved)}</span> ahorrados</> : null}.
               {data.debts.owedToMe > 0 && <> Te deben <span className="money font-semibold text-pos">{fmt(data.debts.owedToMe)}</span>.</>}
               {data.debts.iOwe > 0 && <> Debes <span className="money font-semibold text-accent">{fmt(data.debts.iOwe)}</span>.</>}
               {' '}Con todo saldado tendrías <span className="money font-semibold">{fmt(data.money + data.debts.owedToMe - data.debts.iOwe)}</span>.

@@ -18,6 +18,7 @@ export interface Wallet {
   archived?: boolean;
   shared?: boolean; // compartida con tu pareja: ella y sus movimientos se sincronizan
   owner?: string; // uid de quien la compartió
+  savings?: boolean; // ahorros: no cuenta en el saldo total y solo entra dinero (no se gasta ni se saca de ella)
   private?: boolean; // (antiguo) ya no se usa
 }
 

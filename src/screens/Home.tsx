@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Add, ArrowUpRight, ChevronRight, UserMultiple } from '@carbon/icons-react';
-import { addDays, debtSummary, fmt, fromISO, getPeriod, todayISO, totals, walletBalances } from '../lib';
+import { Add, ArrowUpRight, ChevronRight, PiggyBank, UserMultiple } from '@carbon/icons-react';
+import { addDays, debtSummary, fmt, fromISO, getPeriod, todayISO, splitTotals, totals, walletBalances } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { TxRow } from '../components/TxList';
-import { BigAmount, Empty, LinkButton, PrivacyToggle, Press, Progress, SectionTitle, Tile } from '../components/ui';
+import { BigAmount, Empty, LinkButton, PrivacyToggle, Press, Progress, SavedLine, SectionTitle, Tile } from '../components/ui';
 import { budgetSpent, budgetPeriod } from './Budgets';
 
 const fade = (i: number) => ({ initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { delay: 0.05 + i * 0.06, duration: 0.45, ease: [0.22, 1, 0.36, 1] } });
@@ -17,7 +17,8 @@ export function Home() {
   const period = getPeriod('month', 0, settings.monthStartDay);
 
   const balances = useMemo(() => walletBalances(wallets, txs), [wallets, txs]);
-  const total = wallets.reduce((s, w) => s + (balances.get(w.id!) ?? 0), 0);
+  // Las carteras de ahorro no cuentan en el saldo total: se enseñan aparte
+  const { total, saved } = splitTotals(wallets, balances);
   const debts = useMemo(() => debtSummary(txs), [txs]);
   const m = useMemo(() => totals(txs.filter((t) => t.date >= period.start && t.date <= period.end && t.date <= today)), [txs, period.start, period.end, today]);
   const recent = useMemo(() => txs.filter((t) => t.date <= today).slice(0, 6), [txs, today]);
@@ -52,6 +53,12 @@ export function Home() {
       <motion.section {...fade(0)} className="pt-6">
         <p className="eyebrow">Saldo total</p>
         <BigAmount cents={total} className={`mt-1 block text-[64px] tracking-[-0.02em] ${total < 0 ? 'text-accent' : ''}`} />
+        {saved !== 0 && (
+          <Press scale={0.97} onClick={() => nav.push({ name: 'wallets' })} className="mt-2 flex items-center gap-1">
+            <SavedLine cents={saved} />
+            <ChevronRight size={14} className="text-ink3" />
+          </Press>
+        )}
         {(debts.owedToMe > 0 || debts.iOwe > 0) && (
           <Press scale={0.97} onClick={() => nav.push({ name: 'people' })} className="mt-3 flex items-center gap-1.5 text-[14px] text-ink2">
             {debts.owedToMe > 0 && <>Te deben <span className="num text-[18px] text-pos">{fmt(debts.owedToMe)}</span></>}
@@ -113,6 +120,7 @@ export function Home() {
                 <div className="flex items-center justify-between">
                   <Tile icon={w.icon} color={w.color} size={36} />
                   {w.shared && <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-1 text-[11px] font-semibold text-accent"><UserMultiple size={12} /> Común</span>}
+                  {w.savings && !w.shared && <span className="flex items-center gap-1 rounded-full bg-pos/10 px-2 py-1 text-[11px] font-semibold text-pos"><PiggyBank size={12} /> Ahorro</span>}
                 </div>
                 <div>
                   <p className="truncate text-[13px] text-ink2">{w.name}</p>

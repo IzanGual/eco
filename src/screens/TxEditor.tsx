@@ -5,7 +5,7 @@ import {
   , Locked
 } from '@carbon/icons-react';
 import { db, type Category, type DebtDir, type Frequency, type Transaction, type TxType } from '../db';
-import { addDays, centsToInput, compressImage, dayLabel, findCategory, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, todayISO } from '../lib';
+import { addDays, centsToInput, compressImage, dayLabel, findCategory, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
@@ -42,7 +42,8 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   const isNew = id == null;
 
   const lastWallet = Number(localStorage.getItem(LAST_WALLET)) || undefined;
-  const firstWallet = wallets.find((w) => w.id === lastWallet)?.id ?? wallets[0]?.id;
+  // Por defecto, una cartera de la que se puede gastar (las de ahorros solo reciben dinero)
+  const firstWallet = wallets.find((w) => w.id === lastWallet && !w.savings)?.id ?? wallets.find((w) => !w.savings)?.id ?? wallets[0]?.id;
 
   const [loaded, setLoaded] = useState(isNew);
   const [type, setType] = useState<TxType>(initialType ?? defaults?.type ?? 'expense');
@@ -60,6 +61,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   // Si te devuelven más de lo que te debían (o pagas más de lo que debías): ¿la diferencia es tuya o sigue siendo préstamo?
   const [excessMode, setExcessMode] = useState<'keep' | 'debt' | null>(null);
   const origPersonId = useRef<number | undefined>(undefined);
+  const origWalletId = useRef<number | undefined>(undefined);
   // ¿De quién es el gasto? Todo tuyo, a medias, una parte o todo de otra persona (entonces es un préstamo)
   const [split, setSplit] = useState<Split>('mine');
   const [priv, setPriv] = useState(false);
@@ -81,6 +83,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
       setExpr(centsToInput(t.amount));
       setCategoryId(t.categoryId);
       setWalletId(t.walletId);
+      origWalletId.current = t.walletId;
       setToWalletId(t.toWalletId);
       setDate(t.date);
       setNote(t.note);
@@ -165,16 +168,30 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     return top;
   }, [gridCats, selected, selectedParent]);
 
+  // Ahorros: solo reciben dinero. Si este movimiento saca dinero, sus carteras no se ofrecen como origen
+  // (salvo la que ya tenía un movimiento antiguo que estás editando)
+  const outflow = takesMoneyOut(type, dir);
+  const sourceWallets = useMemo(
+    () => wallets.filter((w) => !(outflow && w.savings) || w.id === origWalletId.current),
+    [wallets, outflow, loaded] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => {
+    if (!loaded || walletId == null || sourceWallets.some((w) => w.id === walletId)) return;
+    const next = sourceWallets[0]?.id;
+    setWalletId(next);
+    if (toWalletId === next) setToWalletId(wallets.find((x) => x.id !== next)?.id);
+  }, [sourceWallets]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Las 3 carteras que más usas (la elegida siempre visible)
   const quickWallets = useMemo(() => {
     const count = new Map<number, number>();
     for (const t of txs.slice(0, 400)) count.set(t.walletId, (count.get(t.walletId) ?? 0) + 1);
-    const sorted = [...wallets].sort((a, b) => (count.get(b.id!) ?? 0) - (count.get(a.id!) ?? 0) || a.order - b.order);
+    const sorted = [...sourceWallets].sort((a, b) => (count.get(b.id!) ?? 0) - (count.get(a.id!) ?? 0) || a.order - b.order);
     const top = sorted.slice(0, 3);
-    const cur = wallets.find((w) => w.id === walletId);
+    const cur = sourceWallets.find((w) => w.id === walletId);
     if (cur && !top.includes(cur)) top[top.length - 1] = cur;
     return top;
-  }, [txs, wallets, walletId]);
+  }, [txs, sourceWallets, walletId]);
 
   const cents = evaluate(expr);
   const splitting = type === 'expense' && isNew && split !== 'mine';
@@ -229,6 +246,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
 
   const missing =
     cents <= 0 ? 'Escribe el importe'
+    : outflow && walletId != null && walletMap.get(walletId)?.savings && walletId !== origWalletId.current ? 'De los ahorros no se puede sacar'
     : type === 'transfer' ? (toWalletId == null || toWalletId === walletId ? 'Elige a qué cartera va' : '')
     : type === 'debt' ? (personId == null ? 'Elige con quién' : '')
     : splitting && sharePerson == null ? '¿Quién te lo debe?'
@@ -518,7 +536,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
                     {w.shared && <UserMultiple size={13} className="opacity-70" />}
                   </Press>
                 ))}
-                {wallets.length > quickWallets.length && (
+                {sourceWallets.length > quickWallets.length && (
                   <Press scale={0.9} onClick={() => setSheet('wallet')} className="shrink-0 rounded-full bg-ink/[0.06] px-3 py-1 text-[14px] font-semibold text-ink2">Más</Press>
                 )}
               </div>
@@ -672,7 +690,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
                   ? (['', ...Object.keys(FREQ_LABEL)] as (Frequency | '')[]).map((f) => (
                       <OptionRow key={f} selected={repeat === f} onClick={() => { setRepeat(f); setSheet(null); }} icon={<Repeat size={18} />}>{f ? FREQ_LABEL[f] : 'No se repite'}</OptionRow>
                     ))
-                  : wallets
+                  : (sheet === 'to' ? wallets : sourceWallets)
                       .filter((w) => (sheet === 'to' ? w.id !== walletId : true))
                       .map((w) => (
                         <OptionRow

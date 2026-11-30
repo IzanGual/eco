@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Add, ChevronDown, ChevronRight, ChevronUp, TrashCan, UserMultiple } from '@carbon/icons-react';
+import { Add, ChevronDown, ChevronRight, ChevronUp, PiggyBank, TrashCan, UserMultiple } from '@carbon/icons-react';
 import { db, type CatType, type Frequency } from '../db';
-import { centsToInput, fmt, FREQ_LABEL, nextOccurrence, parseAmount, processRecurring, shortDate, todayISO, walletBalances } from '../lib';
+import { centsToInput, fmt, FREQ_LABEL, nextOccurrence, parseAmount, processRecurring, shortDate, splitTotals, takesMoneyOut, todayISO, walletBalances } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
 import { memberName, partnerName, setWalletShared } from '../sync';
 import { currentUser } from '../cloud';
 import { CatIcon } from '../icons';
-import { ColorPicker, Empty, GlassIconButton, Group, IconPicker, Page, Press, Segmented, Tile, confirmDialog, toast } from '../components/ui';
+import { ColorPicker, Empty, GlassIconButton, Group, IconPicker, Page, Press, SavedLine, Segmented, SwitchRow, Tile, confirmDialog, toast } from '../components/ui';
 
 // ================= Carteras =================
 export function Wallets() {
@@ -18,7 +18,7 @@ export function Wallets() {
   const balances = useMemo(() => walletBalances(allWallets, txs), [allWallets, txs]);
   const active = allWallets.filter((w) => !w.archived);
   const archived = allWallets.filter((w) => w.archived);
-  const total = active.reduce((s, w) => s + (balances.get(w.id!) ?? 0), 0);
+  const { total, saved } = splitTotals(active, balances);
 
   const move = async (idx: number, dir: -1 | 1) => {
     const a = active[idx];
@@ -32,14 +32,16 @@ export function Wallets() {
 
   return (
     <Page title="Carteras" onBack={nav.pop} right={<GlassIconButton onClick={() => nav.push({ name: 'walletEdit' })} label="Nueva cartera"><Add size={22} /></GlassIconButton>}>
-      <p className="eyebrow px-1">Entre todas</p>
-      <p className="num px-1 pb-5 text-[40px] leading-tight">{fmt(total)}</p>
+      <p className="eyebrow px-1">{saved ? 'Para el día a día' : 'Entre todas'}</p>
+      <p className="num px-1 text-[40px] leading-tight">{fmt(total)}</p>
+      {saved !== 0 && <SavedLine cents={saved} className="px-1 pt-1" />}
+      <div className="pb-5" />
       <Group>
         {active.map((w, i) => (
           <motion.div layout key={w.id} className="flex items-center">
             <Press scale={0.98} className="flex flex-1 items-center gap-3.5 px-4 py-3.5 text-left" onClick={() => nav.push({ name: 'walletEdit', id: w.id })}>
               <Tile icon={w.icon} color={w.color} />
-              <span className="flex flex-1 items-center gap-1.5 text-[16px] font-medium">{w.name}{w.shared && <UserMultiple size={14} className="text-accent" />}</span>
+              <span className="flex flex-1 items-center gap-1.5 text-[16px] font-medium">{w.name}{w.shared && <UserMultiple size={14} className="text-accent" />}{w.savings && <PiggyBank size={15} className="text-pos" aria-label="Ahorros" />}</span>
               <span className="num text-[20px]">{fmt(balances.get(w.id!) ?? 0)}</span>
             </Press>
             <div className="flex flex-col pr-2 text-ink3">
@@ -68,7 +70,7 @@ export function Wallets() {
 }
 
 export function WalletEdit({ id }: { id?: number }) {
-  const { allWallets, txs } = useData();
+  const { allWallets, txs, recurring } = useData();
   const nav = useNav();
   const w = id != null ? allWallets.find((x) => x.id === id) : undefined;
   const [name, setName] = useState(w?.name ?? '');
@@ -87,13 +89,24 @@ export function WalletEdit({ id }: { id?: number }) {
   // Compartida por tu pareja: los dos apuntáis en ella, pero solo quien la creó puede dejar de compartirla
   const theirs = !!w?.shared && !!w.owner && w.owner !== me;
   const [share, setShare] = useState(!!w?.shared);
+  const [savings, setSavings] = useState(!!w?.savings);
+  // Repeticiones que sacan dinero de esta cartera (seguirían apuntándose aunque sea de ahorros)
+  const recurringOut = id == null ? [] : recurring.filter((r) => r.active && r.walletId === id && takesMoneyOut(r.type));
   const [busy, setBusy] = useState(false);
   const others = allWallets.filter((x) => x.id !== id && !x.archived);
   const used = id != null && txs.some((t) => t.walletId === id || t.toWalletId === id);
 
   async function save() {
     // Escribes lo que tienes ahora; el saldo inicial se calcula restando los movimientos
-    const data = { name: name.trim(), icon, color, initialBalance: parseAmount(initial) * (negative ? -1 : 1) - movements };
+    const data = { name: name.trim(), icon, color, initialBalance: parseAmount(initial) * (negative ? -1 : 1) - movements, savings: savings || undefined };
+    if (savings && !w?.savings && recurringOut.length) {
+      const ok = await confirmDialog('¿Marcarla como ahorros?', {
+        message: `Tiene ${recurringOut.length === 1 ? 'una repetición que saca' : `${recurringOut.length} repeticiones que sacan`} dinero de ella (${recurringOut.map((r) => r.note || 'sin concepto').slice(0, 3).join(', ')}). Se seguirán apuntando hasta que las cambies de cartera en Ajustes → Repeticiones.`,
+        confirm: 'Marcar como ahorros',
+        destructive: false
+      });
+      if (!ok) return;
+    }
     const changeShare = connected && !theirs && share !== !!w?.shared;
     if (changeShare && !share) {
       const ok = await confirmDialog(`¿Dejar de compartir «${data.name}»?`, {
@@ -108,7 +121,9 @@ export function WalletEdit({ id }: { id?: number }) {
       if (w) await db.wallets.update(w.id!, data);
       else wid = await db.wallets.add({ ...data, order: Math.max(-1, ...allWallets.map((x) => x.order)) + 1 });
       if (changeShare) await setWalletShared(wid!, share);
-      toast(changeShare ? (share ? `Cartera compartida con ${partner}` : 'Cartera guardada · ya no se comparte') : 'Cartera guardada');
+      toast(changeShare ? (share ? `Cartera compartida con ${partner}` : 'Cartera guardada · ya no se comparte')
+        : savings !== !!w?.savings ? (savings ? 'Guardada como ahorros' : 'Ya no es de ahorros: vuelve a contar en el total')
+        : 'Cartera guardada');
       nav.pop();
     } catch (e) {
       alert((e as Error).message);
@@ -182,6 +197,21 @@ export function WalletEdit({ id }: { id?: number }) {
           <ChevronRight size={16} className="text-ink3" />
         </Press>
       )}
+
+      {/* Ahorros: fuera del saldo total y solo para meter dinero */}
+      <SwitchRow
+        on={savings}
+        onChange={setSavings}
+        icon={
+          <motion.span key={String(savings)} className="block" initial={false} animate={savings ? { rotate: [0, -14, 12, -6, 0], scale: [1, 1.2, 1] } : { rotate: 0, scale: 1 }} transition={{ duration: 0.5 }}>
+            <PiggyBank size={18} />
+          </motion.span>
+        }
+        title="Es una hucha de ahorros"
+        text={savings
+          ? <>No cuenta en el saldo total y solo puede entrar dinero: no se gasta ni se saca de ella.{w?.savings ? ' Para sacar algo, desmárcala.' : ''}</>
+          : 'Márcala si es dinero que guardas: no contará en el total y no podrás gastar de ella.'}
+      />
 
       <p className="eyebrow px-1 pb-2 pt-6">¿Cuánto hay ahora en esta cartera?</p>
       <div className="flex gap-2">
@@ -457,7 +487,8 @@ export function RecurringEdit({ id }: { id: number }) {
 
       <p className="eyebrow px-1 pb-2 pt-6">{isTransfer ? 'Desde' : 'Cartera'}</p>
       <select className="field" value={walletId ?? ''} onChange={(e) => setWalletId(Number(e.target.value))}>
-        {wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        {/* De una cartera de ahorros no se saca dinero (se respeta la que ya tuviera) */}
+        {wallets.filter((w) => !(w.savings && takesMoneyOut(r.type)) || w.id === r.walletId).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
       {isTransfer && (
         <>
