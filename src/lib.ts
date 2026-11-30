@@ -211,6 +211,23 @@ export function walletBalances(wallets: Wallet[], txs: Transaction[], upTo = tod
   return map;
 }
 
+// ---------- Ahorros ----------
+/** ¿Este movimiento saca dinero de su cartera? (gasto, traspaso desde ella o préstamo que sale) */
+export const takesMoneyOut = (type: Transaction['type'], dir?: Transaction['dir']) =>
+  type === 'expense' || type === 'transfer' || (type === 'debt' && dir !== 'in');
+
+/** Saldo total sin las carteras de ahorro, y lo ahorrado aparte. */
+export function splitTotals(wallets: Wallet[], balances: Map<number, number>) {
+  let total = 0;
+  let saved = 0;
+  for (const w of wallets) {
+    const b = balances.get(w.id!) ?? 0;
+    if (w.savings) saved += b;
+    else total += b;
+  }
+  return { total, saved };
+}
+
 /** Saldo con cada persona: positivo = te debe; negativo = le debes. */
 export function personBalances(txs: Transaction[], upTo = todayISO()) {
   const map = new Map<number, number>();

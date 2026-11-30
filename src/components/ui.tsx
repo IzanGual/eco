@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useScroll, useTransform, type PanInfo } from 'framer-motion';
-import { ArrowLeft, Close, Checkmark, View, ViewOff } from '@carbon/icons-react';
+import { ArrowLeft, Close, Checkmark, PiggyBank, View, ViewOff } from '@carbon/icons-react';
 import { useData } from '../store';
 import { setSetting } from '../db';
 import { CatIcon, ICON_NAMES, PALETTE } from '../icons';
@@ -9,6 +9,46 @@ import { LOGO_DOT, LOGO_E } from '../logo-path';
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const;
 export const softSpring = { type: 'spring', stiffness: 260, damping: 30 } as const;
+
+// ---------- Ahorrado (aparte del saldo total) ----------
+export function SavedLine({ cents, className = '' }: { cents: number; className?: string }) {
+  return (
+    <span className={`flex items-center gap-1.5 text-[14px] text-ink2 ${className}`}>
+      <PiggyBank size={16} className="text-pos" aria-hidden="true" />
+      Además, ahorrado <span className="num text-[18px] text-pos">{fmt(cents)}</span>
+    </span>
+  );
+}
+
+/** Interruptor de la casa: una fila con icono, título y explicación que se enciende y apaga. */
+export function SwitchRow({ on, onChange, icon, title, text, disabled }: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  icon: ReactNode;
+  title: string;
+  text: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <Press
+      scale={0.99}
+      disabled={disabled}
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className="mt-3 flex w-full items-center gap-3 rounded-[22px] bg-surface px-4 py-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <span className={`transition-colors ${on ? 'text-accent' : 'text-ink3'}`} aria-hidden="true">{icon}</span>
+      <span className="flex-1">
+        <span className="block text-[15px] font-medium">{title}</span>
+        <span className="block text-[12px] text-ink3">{text}</span>
+      </span>
+      <span className={`flex h-[28px] w-[46px] shrink-0 items-center rounded-full p-[3px] transition-colors ${on ? 'bg-accent' : 'bg-ink/15'}`} aria-hidden="true">
+        <motion.span layout transition={spring} className={`h-[22px] w-[22px] rounded-full bg-white shadow ${on ? 'ml-auto' : ''}`} />
+      </span>
+    </Press>
+  );
+}
 
 // ---------- Botón con rebote ----------
 type PressProps = React.ComponentProps<typeof motion.button> & { scale?: number };
