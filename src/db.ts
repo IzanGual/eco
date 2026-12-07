@@ -47,6 +47,7 @@ export interface Transaction {
   dir?: DebtDir; // solo préstamos
   by?: string; // uid de quien lo apuntó (modo pareja)
   private?: boolean; // «Solo para mí»: no se comparte con la pareja
+  splitId?: number; // shared expense: my part and each person's debt carry the same id (deleted together)
   createdAt: number;
 }
 
