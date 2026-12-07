@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Add, ChevronDown, ChevronRight, ChevronUp, PiggyBank, TrashCan, UserMultiple } from '@carbon/icons-react';
 import { db, type CatType, type Frequency } from '../db';
-import { centsToInput, fmt, FREQ_LABEL, nextOccurrence, parseAmount, processRecurring, shortDate, splitTotals, takesMoneyOut, todayISO, walletBalances } from '../lib';
+import { centsToInput, dayOf, fmt, FREQ_LABEL, nextOccurrence, parseAmount, processRecurring, shortDate, splitTotals, takesMoneyOut, todayISO, walletBalances } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
@@ -352,14 +352,14 @@ export function RecurringList() {
   const { recurring, catMap, walletMap } = useData();
   const nav = useNav();
   const sorted = [...recurring].sort((a, b) => Number(b.active) - Number(a.active) || a.nextDate.localeCompare(b.nextDate));
-  const monthly = recurring.filter((r) => r.active && r.type === 'expense').reduce((s, r) => s + r.amount * ({ daily: 30, weekly: 4.33, monthly: 1, yearly: 1 / 12 }[r.frequency]), 0);
+  const monthly = recurring.filter((r) => r.active && r.type === 'expense').reduce((s, r) => s + r.amount * ({ daily: 30, weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12 }[r.frequency]), 0);
 
   async function toggle(id: number, active: boolean) {
     const r = recurring.find((x) => x.id === id);
     if (!r) return;
     let next = r.nextDate;
     const today = todayISO();
-    while (active && next < today) next = nextOccurrence(next, r.frequency);
+    while (active && next < today) next = nextOccurrence(next, r.frequency, r.day);
     await db.recurring.update(id, { active, nextDate: next });
   }
   async function remove(id: number) {
@@ -408,8 +408,8 @@ export function RecurringList() {
 }
 
 // ================= Editar una repetición =================
-const FREQ_ORDER: Frequency[] = ['daily', 'weekly', 'monthly', 'yearly'];
-const FREQ_SHORT: Record<Frequency, string> = { daily: 'Día', weekly: 'Semana', monthly: 'Mes', yearly: 'Año' };
+const FREQ_ORDER: Frequency[] = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
+const FREQ_SHORT: Record<Frequency, string> = { daily: 'Día', weekly: 'Semana', monthly: 'Mes', quarterly: '3 meses', yearly: 'Año' };
 
 export function RecurringEdit({ id }: { id: number }) {
   const { recurring, categories, allWallets, txs } = useData();
@@ -449,7 +449,9 @@ export function RecurringEdit({ id }: { id: number }) {
       walletId: walletId!,
       toWalletId: isTransfer ? toWalletId : undefined,
       frequency,
-      nextDate
+      nextDate,
+      // A new date sets the day it repeats on; keeping the date keeps the chosen day (e.g. 31 while it shows 30 Apr)
+      day: nextDate !== r.nextDate ? dayOf(nextDate) : r.day ?? dayOf(nextDate)
     };
     await db.transaction('rw', db.recurring, db.transactions, async () => {
       await db.recurring.update(id, data);

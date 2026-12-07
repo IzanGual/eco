@@ -65,19 +65,25 @@ export function addMonths(iso: string, n: number, anchorDay?: number) {
   return toISO(target);
 }
 
-export function nextOccurrence(iso: string, freq: Frequency) {
+/** Next date of a repetition. `day` keeps the chosen day of the month: 31 Jan → 28 Feb → 31 Mar (not 28 Mar). */
+export function nextOccurrence(iso: string, freq: Frequency, day?: number) {
   switch (freq) {
     case 'daily': return addDays(iso, 1);
     case 'weekly': return addDays(iso, 7);
-    case 'monthly': return addMonths(iso, 1);
-    case 'yearly': return addMonths(iso, 12);
+    case 'monthly': return addMonths(iso, 1, day);
+    case 'quarterly': return addMonths(iso, 3, day);
+    case 'yearly': return addMonths(iso, 12, day);
   }
 }
+
+/** Day of the month of a YYYY-MM-DD date. */
+export const dayOf = (iso: string) => Number(iso.slice(8, 10));
 
 export const FREQ_LABEL: Record<Frequency, string> = {
   daily: 'Cada día',
   weekly: 'Cada semana',
   monthly: 'Cada mes',
+  quarterly: 'Cada 3 meses',
   yearly: 'Cada año'
 };
 
@@ -184,7 +190,7 @@ export async function processRecurring() {
             by: r.by,
             createdAt: Date.now()
           });
-          next = nextOccurrence(next, r.frequency);
+          next = nextOccurrence(next, r.frequency, r.day);
         }
         await db.recurring.update(r.id!, { nextDate: next });
       });

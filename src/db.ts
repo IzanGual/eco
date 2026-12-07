@@ -5,7 +5,7 @@ import { EMOJI_TO_ICON, ICONS, OLD_COLOR_TO_NEW } from './icons';
 export type TxType = 'expense' | 'income' | 'transfer' | 'debt';
 export type DebtDir = 'out' | 'in'; // out: sale dinero hacia la persona · in: la persona me da dinero
 export type CatType = 'expense' | 'income';
-export type Frequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 export type BudgetPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface Wallet {
@@ -67,6 +67,7 @@ export interface Recurring {
   categoryId?: number;
   note: string;
   frequency: Frequency;
+  day?: number; // day of the month it was set to (31 → last day of shorter months, then back to 31)
   nextDate: string; // próxima fecha pendiente de generar
   active: boolean;
   private?: boolean;

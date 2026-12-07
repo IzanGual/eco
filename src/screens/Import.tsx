@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { DocumentImport } from '@carbon/icons-react';
 import { db, type Frequency, type Transaction, type TxType } from '../db';
-import { fmt, nextOccurrence, processRecurring, toISO } from '../lib';
+import { dayOf, fmt, nextOccurrence, processRecurring, toISO } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { PALETTE } from '../icons';
@@ -83,6 +83,7 @@ function guessFreq(v: string): Frequency | null {
   const s = v.toLowerCase();
   if (/diari|daily|cada d[ií]a/.test(s)) return 'daily';
   if (/seman|week/.test(s)) return 'weekly';
+  if (/trimes|quarter|cada 3 meses|cada tres meses/.test(s)) return 'quarterly';
   if (/mens|month|cada mes/.test(s)) return 'monthly';
   if (/anual|year|cada a[ñn]o/.test(s)) return 'yearly';
   return null;
@@ -181,7 +182,7 @@ export function ImportCSV() {
             // Ya estaba importado: si ahora viene marcado como repetición, se la añadimos
             const old = byKey.get(key);
             if (p.repeat && old && old.recurringId == null) {
-              const rid = await db.recurring.add({ type: old.type, amount: old.amount, walletId: old.walletId, categoryId: old.categoryId, note: old.note, frequency: p.repeat, nextDate: nextOccurrence(old.date, p.repeat), active: true });
+              const rid = await db.recurring.add({ type: old.type, amount: old.amount, walletId: old.walletId, categoryId: old.categoryId, note: old.note, frequency: p.repeat, day: dayOf(old.date), nextDate: nextOccurrence(old.date, p.repeat, dayOf(old.date)), active: true });
               await db.transactions.update(old.id!, { recurringId: rid });
               linked++;
             }
@@ -227,7 +228,7 @@ export function ImportCSV() {
           // Si se repite, creamos la repetición a partir de este movimiento (la siguiente fecha la genera Eco)
           let recurringId: number | undefined;
           if (p.repeat) {
-            recurringId = await db.recurring.add({ type, amount: p.amount, walletId, categoryId, note: p.note, frequency: p.repeat, nextDate: nextOccurrence(p.date, p.repeat), active: true });
+            recurringId = await db.recurring.add({ type, amount: p.amount, walletId, categoryId, note: p.note, frequency: p.repeat, day: dayOf(p.date), nextDate: nextOccurrence(p.date, p.repeat, dayOf(p.date)), active: true });
           }
           newTx.push({ type, amount: p.amount, walletId, categoryId, date: p.date, note: p.note, recurringId, createdAt: Date.now() });
         }

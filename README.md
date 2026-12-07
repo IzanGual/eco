@@ -7,7 +7,7 @@ Funciones planificadas: [FUNCIONES.md](FUNCIONES.md).
 ## Qué tiene
 
 - Gastos, ingresos y transferencias, con categorías y subcategorías, nota y foto del ticket
-- Movimientos futuros («Próximos») y repeticiones (diaria, semanal, mensual o anual) que se crean solas
+- Movimientos futuros («Próximos») y repeticiones (diaria, semanal, mensual, cada 3 meses o anual) que se crean solas y respetan el día elegido (un 31 cae el último día de los meses cortos y vuelve al 31)
 - Carteras ilimitadas, con saldo inicial; se pueden archivar u ordenar
 - Carteras de ahorros («Es una hucha de ahorros»): no cuentan en el saldo total (salen aparte como «Además, ahorrado») y solo reciben dinero; no se puede gastar, prestar ni mover dinero desde ellas hasta desmarcarlas
 - Presupuestos diarios, semanales, mensuales o anuales, generales o por categoría, con aviso al 80 % y gasto diario recomendado
