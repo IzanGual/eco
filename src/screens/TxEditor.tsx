@@ -5,7 +5,7 @@ import {
   , Locked
 } from '@carbon/icons-react';
 import { db, newId, type Category, type DebtDir, type Frequency, type Transaction, type TxType } from '../db';
-import { addDays, centsToInput, compressImage, dayLabel, andList, deleteTxAsking, findCategory, splitChangeWarning, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
+import { addDays, centsToInput, compressImage, dayLabel, andList, deleteTxAsking, findCategory, splitChangeWarning, FREQ_LABEL, dayOf, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
@@ -377,7 +377,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     if (isNew) {
       if (repeat) {
         const { photo: _p, createdAt: _c, recurringId: _r, date: _d, ...tpl } = tx;
-        tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, nextDate: nextOccurrence(date, repeat), active: true });
+        tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, day: dayOf(date), nextDate: nextOccurrence(date, repeat, dayOf(date)), active: true });
       }
       // A shared expense is my part (expense) + one debt per person, all linked by splitId (deleted together)
       const splitId = owers.length ? newId() : undefined;
@@ -402,7 +402,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
       if (warn && !(await confirmDialog('¿Cambiar el reparto?', { message: warn, confirm: 'Cambiar', destructive: false }))) return false;
       if (repeat && recurringId == null) {
         const { photo: _p, createdAt: _c, recurringId: _r, date: _d, ...tpl } = tx;
-        tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, nextDate: nextOccurrence(date, repeat), active: true });
+        tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, day: dayOf(date), nextDate: nextOccurrence(date, repeat, dayOf(date)), active: true });
       }
       const { createdAt: _c, ...changes } = tx;
       const splitId = owers.length ? origSplitId.current ?? newId() : undefined;

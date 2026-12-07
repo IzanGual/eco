@@ -130,7 +130,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
   return (
     <div className={`flex rounded-full bg-ink/[0.06] p-1 ${className}`}>
       {options.map((o) => (
-        <button key={o.value} onClick={() => onChange(o.value)} className="relative flex-1 rounded-full px-3 py-2 text-[14px] font-semibold">
+        <button key={o.value} onClick={() => onChange(o.value)} className={`relative flex-1 whitespace-nowrap rounded-full py-2 font-semibold ${options.length > 4 ? "px-1.5 text-[13px]" : "px-3 text-[14px]"}`}>
           {value === o.value && <motion.span layoutId={`seg-${id}`} transition={spring} className="absolute inset-0 rounded-full bg-raised shadow-[0_1px_3px_rgb(var(--shadow)/0.12)]" />}
           <span className={`relative transition-colors ${value === o.value ? 'text-ink' : 'text-ink3'}`}>{o.label}</span>
         </button>
