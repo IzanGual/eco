@@ -5,7 +5,7 @@ import {
   , Locked
 } from '@carbon/icons-react';
 import { db, newId, type Category, type DebtDir, type Frequency, type Transaction, type TxType } from '../db';
-import { addDays, centsToInput, compressImage, dayLabel, deleteTxAsking, findCategory, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
+import { addDays, centsToInput, compressImage, dayLabel, andList, deleteTxAsking, findCategory, splitChangeWarning, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
@@ -84,12 +84,45 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   const noteTouched = useRef(false);
   const touchY = useRef(0);
 
+  // Shared expense being edited: the movement actually edited (my part) and each person's part as saved
+  const [txId, setTxId] = useState(id);
+  const origParts = useRef<Transaction[]>([]);
+  const origSplitId = useRef<number | undefined>(undefined);
+  // A split saved with unequal parts by someone else: it can't be recalculated safely, so it is locked
+  const [lockedTotal, setLockedTotal] = useState(0);
+
   useEffect(() => {
     if (isNew) return;
-    db.transactions.get(id).then((t) => {
+    (async () => {
+      let t = await db.transactions.get(id);
       if (!t) return nav.pop();
+      let parts: Transaction[] = [];
+      if (t.splitId != null) {
+        const group = await db.transactions.filter((x) => x.splitId === t!.splitId).toArray();
+        const main = group.find((x) => x.type !== 'debt');
+        // One person's part opens the whole shared expense: that's the only place where it can be changed well
+        if (main && main.id !== t.id) {
+          t = main;
+          toast('Es parte de un gasto repartido: aquí cambias todo el reparto');
+        }
+        if (main) parts = group.filter((x) => x.id !== main.id && x.type === 'debt' && x.dir === 'out' && x.personId != null);
+      }
+      setTxId(t.id);
+      origParts.current = parts;
+      origSplitId.current = parts.length ? t.splitId : undefined;
+      const total = t.amount + parts.reduce((s, p) => s + p.amount, 0);
+      if (parts.length === 1) {
+        setSharePerson(parts[0].personId);
+        if (parts[0].amount === Math.floor(total / 2) || parts[0].amount === Math.round(total / 2)) setSplit('half');
+        else { setSplit('part'); setShareExpr(centsToInput(parts[0].amount)); }
+      } else if (parts.length > 1) {
+        setGroup(parts.map((p) => p.personId!));
+        setSplit('equal');
+        const fair = equalShares(total, parts.length);
+        if (!parts.every((p) => p.amount === fair.each) || t.amount !== fair.mine) setLockedTotal(total);
+      }
       setType(t.type);
-      setExpr(centsToInput(t.amount));
+      setExpr(centsToInput(total));
       setCategoryId(t.categoryId);
       setWalletId(t.walletId);
       origWalletId.current = t.walletId;
@@ -103,7 +136,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
       origPersonId.current = t.personId;
       setDir(t.dir ?? 'out');
       setLoaded(true);
-    });
+    })();
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const photoUrl = useMemo(() => (photo ? URL.createObjectURL(photo) : undefined), [photo]);
@@ -203,12 +236,18 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   }, [txs, sourceWallets, walletId]);
 
   const cents = evaluate(expr);
-  const splitting = type === 'expense' && isNew && split !== 'mine';
+  const splitting = type === 'expense' && split !== 'mine';
   const equal = splitting && split === 'equal';
   const shares = equalShares(cents, equal ? group.length : 0);
-  const share = !splitting ? 0 : equal ? shares.each * group.length : split === 'half' ? Math.round(cents / 2) : split === 'all' ? cents : parseAmount(shareExpr);
+  const locked = lockedTotal > 0;
+  const share = locked ? origParts.current.reduce((s, p) => s + p.amount, 0)
+    : !splitting ? 0 : equal ? shares.each * group.length : split === 'half' ? Math.floor(cents / 2) : split === 'all' ? cents : parseAmount(shareExpr);
   // Si te lo deben todo, no es un gasto tuyo: se guarda como préstamo a esa persona
-  const allOwed = splitting && !equal && cents > 0 && share >= cents;
+  const allOwed = splitting && !locked && !equal && cents > 0 && share >= cents;
+  // Who owes what once saved (each person's debt in a shared expense)
+  const owers: { pid: number; amount: number }[] = locked ? origParts.current.map((p) => ({ pid: p.personId!, amount: p.amount }))
+    : !splitting || allOwed ? [] : equal ? group.map((pid) => ({ pid, amount: shares.each }))
+    : sharePerson != null ? [{ pid: sharePerson, amount: share }] : [];
   const amountRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const noteBox = useRef<HTMLDivElement>(null);
@@ -262,6 +301,8 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     : outflow && walletId != null && walletMap.get(walletId)?.savings && walletId !== origWalletId.current ? 'De los ahorros no se puede sacar'
     : type === 'transfer' ? (toWalletId == null || toWalletId === walletId ? 'Elige a qué cartera va' : '')
     : type === 'debt' ? (personId == null ? 'Elige con quién' : '')
+    : locked && (cents !== lockedTotal || type !== 'expense') ? 'Este reparto no se puede cambiar'
+    : splitting && !allOwed && repeat ? 'Un gasto repartido no se repite'
     : equal && group.length === 0 ? '¿Entre quiénes?'
     : equal && shares.each <= 0 ? 'Importe demasiado pequeño'
     : splitting && !equal && sharePerson == null ? '¿Quién te lo debe?'
@@ -283,7 +324,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     }
     savingRef.current = true;
     try {
-      await persist();
+      if (!(await persist())) savingRef.current = false; // cancelled: nothing saved
     } catch (e) {
       savingRef.current = false; // let the person try again
       throw e;
@@ -332,15 +373,14 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
       createdAt: Date.now()
     } : null;
     if (extra) tx.amount = cents - excess;
+    const partNote = `Su parte${note.trim() ? ` · ${note.trim()}` : selected ? ` · ${selected.name}` : ''}`;
     if (isNew) {
       if (repeat) {
         const { photo: _p, createdAt: _c, recurringId: _r, date: _d, ...tpl } = tx;
         tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, nextDate: nextOccurrence(date, repeat), active: true });
       }
       // A shared expense is my part (expense) + one debt per person, all linked by splitId (deleted together)
-      const owers = !splitting || allOwed ? [] : equal ? group.map((pid) => ({ pid, amount: shares.each })) : sharePerson != null ? [{ pid: sharePerson, amount: share }] : [];
       const splitId = owers.length ? newId() : undefined;
-      const partNote = `Su parte${note.trim() ? ` · ${note.trim()}` : selected ? ` · ${selected.name}` : ''}`;
       await db.transaction('rw', db.transactions, async () => {
         await db.transactions.add(splitId ? { ...tx, splitId } : tx);
         if (extra) await db.transactions.add(extra);
@@ -357,20 +397,40 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
         : extra ? (dir === 'in' ? `En paz, y ${fmt(excess)} de ingreso` : `En paz, y ${fmt(excess)} de gasto`)
         : type === 'expense' ? 'Gasto guardado' : type === 'income' ? 'Ingreso guardado' : type === 'debt' ? 'Préstamo guardado' : 'Transferencia guardada');
     } else {
+      // Changing a shared expense: warn before someone stops owing their part, or ends up being owed by me
+      const warn = splitChangeWarning(origParts.current, allOwed && sharePerson != null ? [{ pid: sharePerson, amount: cents }] : owers, personBalances(txs), (pid) => personMap.get(pid)?.name ?? '?');
+      if (warn && !(await confirmDialog('¿Cambiar el reparto?', { message: warn, confirm: 'Cambiar', destructive: false }))) return false;
       if (repeat && recurringId == null) {
         const { photo: _p, createdAt: _c, recurringId: _r, date: _d, ...tpl } = tx;
         tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, nextDate: nextOccurrence(date, repeat), active: true });
       }
       const { createdAt: _c, ...changes } = tx;
-      await db.transactions.update(id, { ...changes, photo });
+      const splitId = owers.length ? origSplitId.current ?? newId() : undefined;
+      await db.transaction('rw', db.transactions, async () => {
+        // undefined removes the field (e.g. the category when it becomes a loan, or the link when it stops being shared)
+        await db.transactions.update(txId!, { ...changes, photo, splitId, ...(allOwed ? { categoryId: undefined, recurringId: undefined } : {}) });
+        const left = [...origParts.current];
+        for (const o of owers) {
+          const fields = { amount: o.amount, walletId: walletId!, date, note: partNote, splitId, private: priv || undefined };
+          const i = left.findIndex((p) => p.personId === o.pid);
+          if (i >= 0) {
+            await db.transactions.update(left[i].id!, fields);
+            left.splice(i, 1);
+          } else {
+            await db.transactions.add({ type: 'debt', dir: 'out', personId: o.pid, createdAt: Date.now(), ...fields });
+          }
+        }
+        if (left.length) await db.transactions.bulkDelete(left.map((p) => p.id!));
+      });
       await processRecurring();
-      toast('Cambios guardados');
+      toast(owers.length > 1 && !locked ? `Reparto recalculado: tu parte ${fmt(tx.amount)} · cada uno ${fmt(owers[0].amount)}` : 'Cambios guardados');
     }
     nav.pop();
+    return true;
   }
 
   async function remove() {
-    const t = await db.transactions.get(id!);
+    const t = await db.transactions.get(txId!);
     if (!t || !(await deleteTxAsking(confirmDialog, t))) return;
     toast('Movimiento eliminado');
     nav.pop();
@@ -593,7 +653,16 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
           </div>
 
           {/* ¿De quién es este gasto? Todo tuyo, a medias, una parte o todo de otra persona (préstamo) */}
-          {type === 'expense' && isNew && (
+          {type === 'expense' && locked && (
+            <div className="flex items-start gap-2.5 px-4 py-1.5">
+              <span className="w-[78px] shrink-0 whitespace-nowrap text-[14px] text-ink2">De quién</span>
+              <p className="text-[13px] text-ink2">
+                Repartido en partes distintas: tu parte <span className="money font-semibold">{fmt(cents - share)}</span> · {andList(origParts.current.map((p) => `${personMap.get(p.personId!)?.name ?? '?'} ${fmt(p.amount)}`))}.
+                <span className="block text-ink3">Ese reparto no se puede recalcular aquí. Puedes cambiar la nota, la fecha o la categoría; para cambiar importes, bórralo y apúntalo de nuevo.</span>
+              </p>
+            </div>
+          )}
+          {type === 'expense' && !locked && (
             <div className="py-1.5">
               <div className="flex items-start gap-2.5 pl-4">
                 <span className="w-[78px] pt-1 shrink-0 whitespace-nowrap text-[14px] text-ink2">De quién</span>
@@ -605,7 +674,14 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
                         key={v}
                         scale={0.9}
                         // Tocar otra vez la opción elegida la quita (vuelve a «Mío»)
-                        onClick={() => { blurActive(); setSplit(on && v !== 'mine' ? 'mine' : v); }}
+                        onClick={() => {
+                          blurActive();
+                          const next = on && v !== 'mine' ? 'mine' : v;
+                          // Keep the people already chosen when switching between one person and several
+                          if (next === 'equal' && group.length === 0 && sharePerson != null) setGroup([sharePerson]);
+                          if (next !== 'equal' && next !== 'mine' && sharePerson == null && group.length) setSharePerson(group[0]);
+                          setSplit(next);
+                        }}
                         className={`shrink-0 rounded-full px-3 py-1 text-[14px] font-semibold transition-colors ${on ? 'bg-ink text-paper' : 'bg-ink/[0.06] text-ink2'}`}
                       >
                         {label}

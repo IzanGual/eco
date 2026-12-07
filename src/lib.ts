@@ -410,10 +410,36 @@ export async function deleteTxAsking(confirm: (title: string, opts: { message?: 
   let message = detail;
   if (linked.length) {
     const names = (await db.people.bulkGet(linked.map((x) => x.personId!))).map((p) => p?.name ?? '?');
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}` : names[0];
-    message = `${detail ? `${detail}\n` : ''}Era un gasto repartido: también se borra lo que te debe${names.length > 1 ? 'n' : ''} ${list}.`;
+    message = `${detail ? `${detail}\n` : ''}Era un gasto repartido: también se borra lo que te debe${names.length > 1 ? 'n' : ''} ${andList(names)}.`;
   }
   if (!(await confirm('¿Eliminar este movimiento?', { message }))) return false;
   await db.transaction('rw', db.transactions, () => db.transactions.bulkDelete([t.id!, ...linked.map((x) => x.id!)]));
   return true;
+}
+
+/** «Ana», «Ana y Luis», «Ana, Luis y Marta» */
+export const andList = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}` : names[0] ?? '');
+
+/**
+ * What changing a shared expense does to each person, when it needs a warning: someone stops owing their part,
+ * or someone had already paid back more than their new part (then I would owe them the difference).
+ * Returns '' when nothing needs confirming.
+ */
+export function splitChangeWarning(
+  before: Pick<Transaction, 'personId' | 'amount'>[],
+  after: { pid: number; amount: number }[],
+  balances: Map<number, number>,
+  name: (pid: number) => string
+) {
+  const lines: string[] = [];
+  const gone = before.filter((p) => !after.some((o) => o.pid === p.personId)).map((p) => p.personId!);
+  if (gone.length) lines.push(`${andList(gone.map(name))} ya no te deb${gone.length > 1 ? 'en' : 'e'} su parte.`);
+  for (const pid of new Set([...before.map((p) => p.personId!), ...after.map((o) => o.pid)])) {
+    const oldPart = before.filter((p) => p.personId === pid).reduce((s, p) => s + p.amount, 0);
+    const newPart = after.filter((o) => o.pid === pid).reduce((s, o) => s + o.amount, 0);
+    const now = balances.get(pid) ?? 0;
+    const next = now - oldPart + newPart;
+    if (newPart < oldPart && next < 0) lines.push(`${name(pid)} ya te había devuelto más: tú le deberás ${fmt(-next)}.`);
+  }
+  return lines.join('\n');
 }
