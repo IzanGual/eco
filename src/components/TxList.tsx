@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { animate, motion, useMotionValue, useTransform, type PanInfo } from 'framer-motion';
 import { ArrowsHorizontal, Image as ImageIcon, Locked, Repeat, TrashCan } from '@carbon/icons-react';
-import { db, type Transaction } from '../db';
-import { dayLabel, fmt } from '../lib';
+import type { Transaction } from '../db';
+import { dayLabel, deleteTxAsking, fmt } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { Press, Tile, confirmDialog, toast } from './ui';
@@ -37,10 +37,7 @@ export function TxRow({ t, showDate }: { t: Transaction; showDate?: boolean }) {
 
   async function remove() {
     animate(x, 0, { type: 'spring', stiffness: 500, damping: 40 });
-    if (await confirmDialog('¿Eliminar este movimiento?', { message: `${title} · ${fmt(t.amount)}` })) {
-      await db.transactions.delete(t.id!);
-      toast('Movimiento eliminado');
-    }
+    if (await deleteTxAsking(confirmDialog, t, `${title} · ${fmt(t.amount)}`)) toast('Movimiento eliminado');
   }
 
   function onDragEnd(_: unknown, info: PanInfo) {

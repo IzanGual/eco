@@ -4,8 +4,8 @@ import {
   Add, ArrowRight, Camera, Checkmark, ChevronLeft, ChevronRight, Close, Edit, Repeat, Search, TrashCan, UserMultiple, Wallet as WalletIcon
   , Locked
 } from '@carbon/icons-react';
-import { db, type Category, type DebtDir, type Frequency, type Transaction, type TxType } from '../db';
-import { addDays, centsToInput, compressImage, dayLabel, findCategory, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
+import { db, newId, type Category, type DebtDir, type Frequency, type Transaction, type TxType } from '../db';
+import { addDays, centsToInput, compressImage, dayLabel, deleteTxAsking, findCategory, FREQ_LABEL, fmt, nextOccurrence, parseAmount, personBalances, processRecurring, takesMoneyOut, todayISO } from '../lib';
 import { useData } from '../store';
 import { useNav } from '../nav';
 import { useHousehold } from '../useHousehold';
@@ -15,8 +15,14 @@ import { GlassIconButton, Press, Segmented, Sheet, Tile, confirmDialog, spring, 
 
 const LAST_WALLET = 'eco:lastWallet';
 
-type Split = 'mine' | 'half' | 'part' | 'all';
-const SPLITS: [Split, string][] = [['mine', 'Mío'], ['half', 'A medias'], ['part', 'Una parte'], ['all', 'Me lo deben todo']];
+type Split = 'mine' | 'half' | 'equal' | 'part' | 'all';
+const SPLITS: [Split, string][] = [['mine', 'Mío'], ['half', 'A medias'], ['equal', 'Entre varios'], ['part', 'Una parte'], ['all', 'Me lo deben todo']];
+
+/** Split `cents` equally between me and `others` people. Leftover cents (e.g. 100 € / 3) go to my share. */
+export function equalShares(cents: number, others: number) {
+  const each = others > 0 ? Math.floor(cents / (others + 1)) : 0;
+  return { each, mine: cents - each * others };
+}
 
 /** Cierra el teclado del móvil (quita el foco del campo en el que se escribe). */
 const blurActive = () => (document.activeElement as HTMLElement | null)?.blur?.();
@@ -68,6 +74,9 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   const house = useHousehold();
   const [sharePerson, setSharePerson] = useState<number | undefined>();
   const [shareExpr, setShareExpr] = useState('');
+  // «Entre varios»: everyone who owes me an equal part (I count too)
+  const [group, setGroup] = useState<number[]>([]);
+  const toggleGroup = (pid: number) => setGroup((g) => (g.includes(pid) ? g.filter((x) => x !== pid) : [...g, pid]));
   const [sheet, setSheet] = useState<null | 'category' | 'wallet' | 'to' | 'repeat' | 'person' | 'sharePerson'>(null);
   const [typing, setTyping] = useState(false);
   const [viewPhoto, setViewPhoto] = useState(false);
@@ -195,9 +204,11 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
 
   const cents = evaluate(expr);
   const splitting = type === 'expense' && isNew && split !== 'mine';
-  const share = !splitting ? 0 : split === 'half' ? Math.round(cents / 2) : split === 'all' ? cents : parseAmount(shareExpr);
+  const equal = splitting && split === 'equal';
+  const shares = equalShares(cents, equal ? group.length : 0);
+  const share = !splitting ? 0 : equal ? shares.each * group.length : split === 'half' ? Math.round(cents / 2) : split === 'all' ? cents : parseAmount(shareExpr);
   // Si te lo deben todo, no es un gasto tuyo: se guarda como préstamo a esa persona
-  const allOwed = splitting && cents > 0 && share >= cents;
+  const allOwed = splitting && !equal && cents > 0 && share >= cents;
   const amountRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const noteBox = useRef<HTMLDivElement>(null);
@@ -226,10 +237,12 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     }
     const list = ids.map((i) => personMap.get(i)).filter((p) => p && !p.archived) as typeof people;
     for (const p of people) if (!p.archived && !list.includes(p) && list.length < 6) list.push(p);
-    const cur = sharePerson != null ? personMap.get(sharePerson) : undefined;
-    if (cur && !list.includes(cur)) list.unshift(cur);
+    for (const pid of [...group].reverse().concat(sharePerson != null ? [sharePerson] : [])) {
+      const cur = personMap.get(pid);
+      if (cur && !list.includes(cur)) list.unshift(cur);
+    }
     return list;
-  }, [txs, people, personMap, sharePerson]);
+  }, [txs, people, personMap, sharePerson, group]);
   // El teclado del móvil ya viene abierto desde el botón + (ver focusKeyboard): pasamos el foco al importe
   useEffect(() => {
     if (isNew && !expr) amountRef.current?.focus({ preventScroll: true });
@@ -249,20 +262,35 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
     : outflow && walletId != null && walletMap.get(walletId)?.savings && walletId !== origWalletId.current ? 'De los ahorros no se puede sacar'
     : type === 'transfer' ? (toWalletId == null || toWalletId === walletId ? 'Elige a qué cartera va' : '')
     : type === 'debt' ? (personId == null ? 'Elige con quién' : '')
-    : splitting && sharePerson == null ? '¿Quién te lo debe?'
+    : equal && group.length === 0 ? '¿Entre quiénes?'
+    : equal && shares.each <= 0 ? 'Importe demasiado pequeño'
+    : splitting && !equal && sharePerson == null ? '¿Quién te lo debe?'
     : splitting && share <= 0 ? 'Escribe cuánto te debe'
     : categoryId == null && !allOwed ? 'Elige una categoría'
     : '';
   const valid = !missing && walletId != null;
 
+  // A quick double tap on «Guardar» must not save the movement twice
+  const savingRef = useRef(false);
   async function save() {
+    if (savingRef.current) return;
     if (!valid) {
       setShake((s) => s + 1);
-      if (cents > 0 && splitting && sharePerson == null) setSheet('sharePerson');
+      if (cents > 0 && splitting && (equal ? group.length === 0 : sharePerson == null)) setSheet('sharePerson');
       else if (cents > 0 && type !== 'transfer' && type !== 'debt' && categoryId == null && !allOwed) setSheet('category');
       if (cents > 0 && type === 'debt' && personId == null) setSheet('person');
       return;
     }
+    savingRef.current = true;
+    try {
+      await persist();
+    } catch (e) {
+      savingRef.current = false; // let the person try again
+      throw e;
+    }
+  }
+
+  async function persist() {
     const tx: Transaction = allOwed ? {
       // Todo lo debe otra persona: préstamo (no cuenta como gasto tuyo); la categoría queda en la nota
       type: 'debt',
@@ -309,16 +337,23 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
         const { photo: _p, createdAt: _c, recurringId: _r, date: _d, ...tpl } = tx;
         tx.recurringId = await db.recurring.add({ ...tpl, frequency: repeat, nextDate: nextOccurrence(date, repeat), active: true });
       }
-      if (extra) await db.transaction('rw', db.transactions, async () => { await db.transactions.add(tx); await db.transactions.add(extra); });
-      else await db.transactions.add(tx);
-      if (splitting && !allOwed && sharePerson != null) {
-        await db.transactions.add({
-          type: 'debt', dir: 'out', personId: sharePerson, amount: share, walletId: walletId!, date,
-          note: `Su parte${note.trim() ? ` · ${note.trim()}` : selected ? ` · ${selected.name}` : ''}`, createdAt: Date.now()
-        });
-      }
+      // A shared expense is my part (expense) + one debt per person, all linked by splitId (deleted together)
+      const owers = !splitting || allOwed ? [] : equal ? group.map((pid) => ({ pid, amount: shares.each })) : sharePerson != null ? [{ pid: sharePerson, amount: share }] : [];
+      const splitId = owers.length ? newId() : undefined;
+      const partNote = `Su parte${note.trim() ? ` · ${note.trim()}` : selected ? ` · ${selected.name}` : ''}`;
+      await db.transaction('rw', db.transactions, async () => {
+        await db.transactions.add(splitId ? { ...tx, splitId } : tx);
+        if (extra) await db.transactions.add(extra);
+        for (const o of owers) {
+          await db.transactions.add({
+            type: 'debt', dir: 'out', personId: o.pid, amount: o.amount, walletId: walletId!, date,
+            note: partNote, splitId, private: priv || undefined, createdAt: Date.now()
+          });
+        }
+      });
       await processRecurring();
       toast(allOwed ? `${personMap.get(sharePerson!)?.name ?? 'Esa persona'} te debe ${fmt(cents)}`
+        : equal ? `Tu parte: ${fmt(shares.mine)} · cada uno te debe ${fmt(shares.each)}`
         : extra ? (dir === 'in' ? `En paz, y ${fmt(excess)} de ingreso` : `En paz, y ${fmt(excess)} de gasto`)
         : type === 'expense' ? 'Gasto guardado' : type === 'income' ? 'Ingreso guardado' : type === 'debt' ? 'Préstamo guardado' : 'Transferencia guardada');
     } else {
@@ -335,8 +370,8 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
   }
 
   async function remove() {
-    if (!(await confirmDialog('¿Eliminar este movimiento?'))) return;
-    await db.transactions.delete(id!);
+    const t = await db.transactions.get(id!);
+    if (!t || !(await deleteTxAsking(confirmDialog, t))) return;
     toast('Movimiento eliminado');
     nav.pop();
   }
@@ -583,11 +618,11 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
                 {split !== 'mine' && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                     <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pt-2">
-                      <span className="shrink-0 pr-1 text-[13px] text-ink3">Te lo debe</span>
+                      <span className="shrink-0 pr-1 text-[13px] text-ink3">{split === 'equal' ? 'Tú y' : 'Te lo debe'}</span>
                       {quickPeople.map((p) => {
-                        const on = sharePerson === p.id;
+                        const on = split === 'equal' ? group.includes(p.id!) : sharePerson === p.id;
                         return (
-                          <Press key={p.id} scale={0.92} onClick={() => setSharePerson(on ? undefined : p.id)} className={`flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[14px] font-semibold transition-colors ${on ? 'bg-ink text-paper' : 'bg-ink/[0.06] text-ink2'}`}>
+                          <Press key={p.id} scale={0.92} aria-pressed={on} onClick={() => (split === 'equal' ? toggleGroup(p.id!) : setSharePerson(on ? undefined : p.id))} className={`flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[14px] font-semibold transition-colors ${on ? 'bg-ink text-paper' : 'bg-ink/[0.06] text-ink2'}`}>
                             <Avatar name={p.name} color={p.color} size={22} />
                             {p.name}
                           </Press>
@@ -611,7 +646,14 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
                         />
                       </div>
                     )}
-                    {cents > 0 && share > 0 && (
+                    {equal && cents > 0 && shares.each > 0 && (
+                      <p className="px-4 pt-2 text-[13px] text-ink2">
+                        Tu parte <span className="money font-semibold">{fmt(shares.mine)}</span> · {group.length === 1 ? `${personMap.get(group[0])?.name ?? 'Esa persona'} te debe` : `Cada uno te debe`} <span className="money font-semibold">{fmt(shares.each)}</span>
+                        {group.length > 1 && <span className="text-ink3"> ({group.map((pid) => personMap.get(pid)?.name).filter(Boolean).join(', ')})</span>}
+                        {shares.mine !== shares.each && <span className="block text-ink3">Los céntimos que sobran van a tu parte.</span>}
+                      </p>
+                    )}
+                    {!equal && cents > 0 && share > 0 && (
                       <p className="px-4 pt-2 text-[13px] text-ink2">
                         {allOwed
                           ? <>No es gasto tuyo: {personMap.get(sharePerson!)?.name ?? 'esa persona'} te deberá <span className="money font-semibold">{fmt(cents)}</span></>
@@ -680,7 +722,7 @@ export function TxEditor({ id, type: initialType, defaults, repeat: initialRepea
           <CategorySheet key="cat" type={catType} value={categoryId} onPick={(c) => { setSheet(null); pickCategory(c); }} onClose={() => setSheet(null)} />
         )}
         {(sheet === 'person' || sheet === 'sharePerson') && (
-          <PersonSheet key="person" value={sheet === 'person' ? personId : sharePerson} onPick={(p) => { if (sheet === 'person') setPersonId(p); else setSharePerson(p); setSheet(null); }} onClose={() => setSheet(null)} people={people} />
+          <PersonSheet key="person" value={sheet === 'person' ? personId : split === 'equal' ? undefined : sharePerson} onPick={(p) => { if (sheet === 'person') setPersonId(p); else if (split === 'equal') setGroup((g) => (g.includes(p) ? g : [...g, p])); else setSharePerson(p); setSheet(null); }} onClose={() => setSheet(null)} people={people} />
         )}
         {(sheet === 'wallet' || sheet === 'to' || sheet === 'repeat') && (
           <Sheet key="opts" onClose={() => setSheet(null)} title={sheet === 'repeat' ? 'Repetir' : sheet === 'to' ? 'Hacia' : 'Cartera'}>

@@ -330,7 +330,7 @@ export function OverlayHost() {
             <div className="glass overflow-hidden rounded-[26px]">
               <div className="px-5 pb-4 pt-5 text-center">
                 <p className="font-serif text-[22px] leading-tight">{c.title}</p>
-                {c.message && <p className="mt-1.5 text-[14px] text-ink2">{c.message}</p>}
+                {c.message && <p className="mt-1.5 whitespace-pre-line text-[14px] text-ink2">{c.message}</p>}
               </div>
               <Press scale={0.98} onClick={() => close(true)} className={`w-full border-t py-4 text-[17px] font-semibold hair ${c.destructive ? 'text-accent' : 'text-ink'}`}>{c.confirm}</Press>
             </div>

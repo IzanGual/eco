@@ -399,3 +399,21 @@ export async function wipeAll() {
   await db.delete();
   location.reload();
 }
+
+// ---------- Shared expenses ----------
+/**
+ * Deletes a movement after asking. If it is my part of a shared expense (splitId),
+ * each person's debt from that split is deleted with it; deleting one person's part only removes that part.
+ */
+export async function deleteTxAsking(confirm: (title: string, opts: { message?: string }) => Promise<boolean>, t: Transaction, detail?: string) {
+  const linked = t.splitId && t.type !== 'debt' ? await db.transactions.filter((x) => x.splitId === t.splitId && x.id !== t.id).toArray() : [];
+  let message = detail;
+  if (linked.length) {
+    const names = (await db.people.bulkGet(linked.map((x) => x.personId!))).map((p) => p?.name ?? '?');
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}` : names[0];
+    message = `${detail ? `${detail}\n` : ''}Era un gasto repartido: también se borra lo que te debe${names.length > 1 ? 'n' : ''} ${list}.`;
+  }
+  if (!(await confirm('¿Eliminar este movimiento?', { message }))) return false;
+  await db.transaction('rw', db.transactions, () => db.transactions.bulkDelete([t.id!, ...linked.map((x) => x.id!)]));
+  return true;
+}
