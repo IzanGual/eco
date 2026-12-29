@@ -18,6 +18,7 @@ Funciones planificadas: [FUNCIONES.md](FUNCIONES.md).
 - Modo claro («Papel») y oscuro («Tinta»), y modo privacidad que difumina las cifras
 - Préstamos con personas («Mamá te debe 150 €»), sin contar como gasto ni ingreso, y gastos que no son (todo) tuyos: «¿De quién es este gasto?» → a medias, «Entre varios» (a partes iguales entre tú y varias personas; los céntimos sueltos van a tu parte), una parte o «Me lo deben todo». Al editarlo se recalcula todo (tu parte y la de cada persona, también al quitar o añadir gente) y avisa si alguien deja de deberte o ya te había devuelto más; borrarlo borra también lo que te debía cada uno
 - Si te devuelven más de lo que te debían, eliges qué es la diferencia: «Me la quedo» (cuenta como ingreso) o «Se la devolveré» (sigue como préstamo). Lo mismo al pagar de más. Y en la ficha de la persona, «No tengo que devolverlo · contar como ingreso» arregla lo ya apuntado
+- Gráfica de la semana en la portada, con gastos e ingresos de cada día en dos colores
 - Resúmenes semanales y mensuales en formato historia
 - Importar CSV desde Soldi, Excel o el banco (detecta columnas, crea categorías y salta duplicados)
 

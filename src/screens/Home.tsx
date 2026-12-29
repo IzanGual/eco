@@ -10,6 +10,21 @@ import { budgetSpent, budgetPeriod } from './Budgets';
 
 const fade = (i: number) => ({ initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { delay: 0.05 + i * 0.06, duration: 0.45, ease: [0.22, 1, 0.36, 1] } });
 
+/** One bar of the weekly chart. When the value goes past the scale, a slanted cut says the bar is longer than drawn. */
+function WeekBar({ v, max, color, delay }: { v: number; max: number; color: string; delay: number }) {
+  return (
+    <motion.div
+      className={`relative w-1/2 overflow-hidden rounded-t-[4px] rounded-b-[1px] ${color}`}
+      style={{ height: `${Math.min(100, Math.max(8, (v / max) * 100))}%`, transformOrigin: 'bottom' }}
+      initial={{ scaleY: 0 }}
+      animate={{ scaleY: 1 }}
+      transition={{ delay, type: 'spring', stiffness: 200, damping: 20 }}
+    >
+      {v > max && <span className="absolute -inset-x-1 top-[10px] h-[3px] -rotate-[20deg] bg-ink" />}
+    </motion.div>
+  );
+}
+
 export function Home() {
   const { wallets, txs, settings, budgets, catMap } = useData();
   const nav = useNav();
@@ -30,15 +45,21 @@ export function Home() {
   const weekOffset = isMonday ? -1 : 0;
   const week = getPeriod('week', weekOffset);
   const weekDays = useMemo(() => {
-    const out = Array.from({ length: 7 }, (_, i) => ({ date: addDays(week.start, i), v: 0 }));
+    const out = Array.from({ length: 7 }, (_, i) => ({ date: addDays(week.start, i), out: 0, in: 0 }));
     for (const t of txs) {
-      if (t.type !== 'expense' || t.date < week.start || t.date > week.end || t.date > today) continue;
-      out[Math.round((fromISO(t.date).getTime() - fromISO(week.start).getTime()) / 864e5)].v += t.amount;
+      if ((t.type !== 'expense' && t.type !== 'income') || t.date < week.start || t.date > week.end || t.date > today) continue;
+      const day = out[Math.round((fromISO(t.date).getTime() - fromISO(week.start).getTime()) / 864e5)];
+      if (t.type === 'income') day.in += t.amount;
+      else day.out += t.amount;
     }
     return out;
   }, [txs, week.start, week.end, today]);
-  const weekTotal = weekDays.reduce((s, d) => s + d.v, 0);
-  const weekMax = Math.max(1, ...weekDays.map((d) => d.v));
+  const weekOut = weekDays.reduce((s, d) => s + d.out, 0);
+  const weekIn = weekDays.reduce((s, d) => s + d.in, 0);
+  const maxOut = Math.max(0, ...weekDays.map((d) => d.out));
+  const maxIn = Math.max(0, ...weekDays.map((d) => d.in));
+  // One scale for both. A payroll would flatten every expense, so income is cut at 2× the top expense and drawn as a broken bar
+  const weekMax = Math.max(1, maxOut > 0 ? Math.min(Math.max(maxOut, maxIn), maxOut * 2) : maxIn);
 
   const longDate = fromISO(today).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -85,27 +106,34 @@ export function Home() {
             <div>
               <p className="text-[13px] font-medium opacity-60">{isMonday ? 'Resumen de la semana pasada' : 'Tu semana hasta hoy'}</p>
               <p className="mt-1 font-serif text-[30px] leading-none">
-                Has gastado <span className="num">{fmt(weekTotal, { compact: true })}</span>
+                Has gastado <span className="num">{fmt(weekOut, { compact: true })}</span>
               </p>
+              {weekIn > 0 && (
+                <p className="mt-2 text-[14px]">
+                  <span className="opacity-60">Han entrado</span> <span className="num text-[18px]">{fmt(weekIn, { compact: true })}</span>
+                </p>
+              )}
             </div>
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10"><ArrowUpRight size={18} /></span>
           </div>
-          <div className="money-chart mt-5 flex h-20 items-end gap-2">
+          <div className="money-chart mt-5 flex h-20 items-end gap-2" role="img" aria-label={weekIn > 0 ? 'Gastos e ingresos de cada día' : 'Gastos de cada día'}>
             {weekDays.map((d, i) => (
               <div key={d.date} className="flex h-full flex-1 flex-col items-center gap-1.5">
-                <div className="flex w-full flex-1 items-end">
-                  <motion.div
-                    className={`w-full rounded-[5px] ${d.date === today ? 'bg-accent' : 'bg-paper/30'}`}
-                    style={{ height: d.v ? `${Math.max(8, (d.v / weekMax) * 100)}%` : 3, transformOrigin: 'bottom' }}
-                    initial={{ scaleY: 0 }}
-                    animate={{ scaleY: 1 }}
-                    transition={{ delay: 0.3 + i * 0.05, type: 'spring', stiffness: 200, damping: 20 }}
-                  />
+                <div className="flex w-full flex-1 items-end justify-center gap-[2px]">
+                  {d.in > 0 && <WeekBar v={d.in} max={weekMax} color="bg-chartIn" delay={0.3 + i * 0.05} />}
+                  {d.out > 0 && <WeekBar v={d.out} max={weekMax} color="bg-chartOut" delay={0.33 + i * 0.05} />}
+                  {d.in === 0 && d.out === 0 && <div className="h-[3px] w-1/2 rounded-full bg-paper/30" />}
                 </div>
-                <span className="text-[10px] opacity-50">{'LMXJVSD'[i]}</span>
+                <span className={`text-[10px] ${d.date === today ? 'font-bold' : 'opacity-50'}`}>{'LMXJVSD'[i]}</span>
               </div>
             ))}
           </div>
+          {weekIn > 0 && (
+            <div className="mt-3 flex gap-4 text-[12px]">
+              <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-chartIn" /><span className="opacity-60">Ingresos</span></span>
+              <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-chartOut" /><span className="opacity-60">Gastos</span></span>
+            </div>
+          )}
         </Press>
       </motion.div>
 

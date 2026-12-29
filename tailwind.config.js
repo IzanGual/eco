@@ -16,6 +16,8 @@ export default {
         line: v('line'),
         accent: v('accent'),
         pos: v('pos'),
+        chartOut: v('chart-out'),
+        chartIn: v('chart-in'),
         warn: v('warn')
       },
       fontFamily: {
